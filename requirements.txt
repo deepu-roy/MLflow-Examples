@@ -1,0 +1,12 @@
+# ML Flow Observability Example Requirements
+# Generated from uv dependencies
+
+# Core ML and AI packages
+mlflow>=3.4.0
+openai>=2.3.0
+
+# Optional: Additional ML frameworks for extended tracing
+# Uncomment if you want to use these frameworks with MLFlow autolog
+langchain>=0.1.0
+llama-index>=0.9.0
+dspy-ai>=2.4.0
