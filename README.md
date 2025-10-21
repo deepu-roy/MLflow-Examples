@@ -16,13 +16,15 @@ A comprehensive example demonstrating how to use MLFlow for observability and au
 ml-flow-example/
 ├── src/
 │   ├── __init__.py
-│   └── observability_client.py    # Main MLFlow observability client
+│   ├── observability_client.py    # MLFlow observability client
+│   ├── chat_client.py             # Basic chat client (no tracing)
+│   └── examples.py                # All example functions
 ├── config/
 │   ├── __init__.py
-│   └── settings.py                # Configuration management
+│   └── settings.py                # Configuration management  
 ├── examples/
-│   └── simple-observability.py    # Original simple example
-├── main.py                        # Main entry point
+│   └── simple_tracing.py          # Standalone tracing demo
+├── main.py                        # Main entry point with CLI options
 ├── pyproject.toml                 # Project dependencies
 └── README.md                      # This file
 ```
@@ -66,8 +68,19 @@ uv run python main.py
 ### Running the Original Simple Example
 
 ```bash
-# Run the simple example
-uv run python examples/simple-observability.py
+# Run all examples
+uv run python main.py
+
+# Run specific examples
+uv run python main.py --basic                # Basic examples
+uv run python main.py --model-comparison     # Model comparison
+uv run python main.py --conversation         # Conversation tracking  
+uv run python main.py --parameter-tuning     # Parameter tuning
+uv run python main.py --timeline             # Timeline tracing
+uv run python main.py --advanced-tracing     # Advanced timeline demo
+
+# See all options
+uv run python main.py --help
 ```
 
 ### Using the MLFlow UI

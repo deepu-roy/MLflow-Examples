@@ -1,6 +1,10 @@
 from src.observability_client import MLFlowObservabilityClient
 from src.chat_client import ChatClient
 from config import load_config
+import mlflow
+import time
+from concurrent.futures import ThreadPoolExecutor
+import threading
 
 
 def simple_query_example():
@@ -113,17 +117,19 @@ def timeline_tracing_example():
     client = MLFlowObservabilityClient()
 
     import mlflow
+    import mlflow.tracing
 
     mlflow.set_experiment("timeline-tracing-demo")
 
-    with mlflow.start_run(run_name="complex_ai_workflow"):
-        # Step 1: Initial Analysis
-        with mlflow.start_run(run_name="step_1_analysis", nested=True):
-            mlflow.log_param("step", "initial_analysis")
-            mlflow.log_param("task_type", "research")
+    # Enable tracing
+    mlflow.tracing.enable()
 
-            print("🔍 Step 1: Analyzing user query...")
+    # Use simple tracing approach without parameter conflicts
+    with mlflow.start_run(run_name="complex_ai_workflow_with_traces"):
+        print("🔍 Step 1: Analyzing user query...")
 
+        # Create trace for step 1
+        with mlflow.start_span(name="step_1_analysis") as span1:
             analysis_response, analysis_time = client.timed_completion(
                 model=config.ollama.default_model,
                 messages=[
@@ -133,22 +139,24 @@ def timeline_tracing_example():
                     }
                 ],
             )
-
             analysis_text = analysis_response.choices[0].message.content
-            mlflow.log_metric("analysis_time", analysis_time)
-            mlflow.log_metric("analysis_length", len(analysis_text))
-            mlflow.log_text(analysis_text, "analysis_result.txt")
+
+            # Log to span
+            span1.set_inputs({"task": "initial_analysis", "topic": "AI on healthcare"})
+            span1.set_outputs(
+                {"result": analysis_text[:100] + "...", "time": analysis_time}
+            )
+            span1.set_attributes(
+                {"step_number": 1, "model": config.ollama.default_model}
+            )
 
             print(f"   ✅ Analysis completed in {analysis_time:.2f}s")
             print(f"   📄 Analysis: {analysis_text[:100]}...")
 
-        # Step 2: Research Questions Generation
-        with mlflow.start_run(run_name="step_2_questions", nested=True):
-            mlflow.log_param("step", "question_generation")
-            mlflow.log_param("input_source", "analysis_result")
+        print("🔍 Step 2: Generating detailed research questions...")
 
-            print("🔍 Step 2: Generating detailed research questions...")
-
+        # Create trace for step 2
+        with mlflow.start_span(name="step_2_questions") as span2:
             questions_response, questions_time = client.timed_completion(
                 model=config.ollama.default_model,
                 messages=[
@@ -163,22 +171,29 @@ def timeline_tracing_example():
                     },
                 ],
             )
-
             questions_text = questions_response.choices[0].message.content
-            mlflow.log_metric("questions_time", questions_time)
-            mlflow.log_metric("questions_length", len(questions_text))
-            mlflow.log_text(questions_text, "research_questions.txt")
+
+            # Log to span
+            span2.set_inputs(
+                {
+                    "task": "question_generation",
+                    "input_analysis": analysis_text[:50] + "...",
+                }
+            )
+            span2.set_outputs(
+                {"result": questions_text[:100] + "...", "time": questions_time}
+            )
+            span2.set_attributes(
+                {"step_number": 2, "model": config.ollama.default_model}
+            )
 
             print(f"   ✅ Questions generated in {questions_time:.2f}s")
             print(f"   📄 Questions: {questions_text[:100]}...")
 
-        # Step 3: Parallel Processing Simulation
-        with mlflow.start_run(run_name="step_3_parallel_research", nested=True):
-            mlflow.log_param("step", "parallel_processing")
-            mlflow.log_param("parallel_tasks", 3)
+        print("🔍 Step 3: Processing multiple research areas...")
 
-            print("🔍 Step 3: Processing multiple research areas...")
-
+        # Create trace for step 3 - parallel research
+        with mlflow.start_span(name="step_3_parallel_research") as span3:
             research_areas = [
                 "AI diagnostics and medical imaging",
                 "AI-powered drug discovery and development",
@@ -188,13 +203,13 @@ def timeline_tracing_example():
             total_research_time = 0
             research_results = []
 
+            span3.set_inputs({"task": "parallel_research", "areas": research_areas})
+
             for i, area in enumerate(research_areas):
-                with mlflow.start_run(run_name=f"research_area_{i + 1}", nested=True):
-                    mlflow.log_param("research_area", area)
-                    mlflow.log_param("area_index", i + 1)
+                print(f"     🔬 Researching: {area}")
 
-                    print(f"     🔬 Researching: {area}")
-
+                # Create child span for each research area
+                with mlflow.start_span(name=f"research_area_{i + 1}") as area_span:
                     area_response, area_time = client.timed_completion(
                         model=config.ollama.default_model,
                         messages=[
@@ -211,28 +226,39 @@ def timeline_tracing_example():
                     research_results.append(area_text)
                     total_research_time += area_time
 
-                    mlflow.log_metric("area_research_time", area_time)
-                    mlflow.log_metric("area_word_count", len(area_text.split()))
-                    mlflow.log_text(area_text, f"research_area_{i + 1}_results.txt")
+                    # Log to area span
+                    area_span.set_inputs({"research_area": area, "area_index": i + 1})
+                    area_span.set_outputs(
+                        {"result": area_text[:100] + "...", "time": area_time}
+                    )
+                    area_span.set_attributes(
+                        {"word_count": len(area_text.split()), "temperature": 0.7}
+                    )
 
                     print(f"       ✅ Completed in {area_time:.2f}s")
 
-            mlflow.log_metric("total_parallel_time", total_research_time)
-            mlflow.log_metric(
-                "average_area_time", total_research_time / len(research_areas)
+            # Set outputs for parent span
+            span3.set_outputs(
+                {
+                    "total_time": total_research_time,
+                    "areas_completed": len(research_areas),
+                }
+            )
+            span3.set_attributes(
+                {
+                    "parallel_tasks": 3,
+                    "average_time": total_research_time / len(research_areas),
+                }
             )
 
             print(
                 f"   ✅ All research areas completed in {total_research_time:.2f}s total"
             )
 
-        # Step 4: Synthesis and Report Generation
-        with mlflow.start_run(run_name="step_4_synthesis", nested=True):
-            mlflow.log_param("step", "synthesis_report")
-            mlflow.log_param("input_sources", len(research_results))
+        print("🔍 Step 4: Synthesizing research into comprehensive report...")
 
-            print("🔍 Step 4: Synthesizing research into comprehensive report...")
-
+        # Create trace for step 4
+        with mlflow.start_span(name="step_4_synthesis") as span4:
             combined_research = "\n\n".join(
                 [
                     f"Area {i + 1}: {result[:200]}..."
@@ -253,26 +279,237 @@ def timeline_tracing_example():
             )
 
             synthesis_text = synthesis_response.choices[0].message.content
-            mlflow.log_metric("synthesis_time", synthesis_time)
-            mlflow.log_metric("final_report_length", len(synthesis_text))
-            mlflow.log_text(synthesis_text, "final_synthesis_report.txt")
 
-            # Calculate overall workflow metrics
-            total_workflow_time = (
-                analysis_time + questions_time + total_research_time + synthesis_time
+            # Log to span
+            span4.set_inputs(
+                {"task": "synthesis", "input_sources": len(research_results)}
             )
-            mlflow.log_metric("total_workflow_time", total_workflow_time)
-            mlflow.log_metric("workflow_steps", 4)
-            mlflow.log_metric(
-                "workflow_efficiency", len(synthesis_text) / total_workflow_time
+            span4.set_outputs(
+                {"result": synthesis_text[:150] + "...", "time": synthesis_time}
+            )
+            span4.set_attributes(
+                {"report_length": len(synthesis_text), "temperature": 0.3}
             )
 
             print(f"   ✅ Synthesis completed in {synthesis_time:.2f}s")
-            print(f"   📊 Total workflow time: {total_workflow_time:.2f}s")
             print(f"   📄 Final report: {synthesis_text[:150]}...")
 
+        # Calculate overall workflow metrics
+        total_workflow_time = (
+            analysis_time + questions_time + total_research_time + synthesis_time
+        )
+
+        # Log overall metrics to the main run
+        mlflow.log_param("workflow_type", "complex_ai_analysis")
+        mlflow.log_metric("total_workflow_time", total_workflow_time)
+        mlflow.log_metric("workflow_steps", 4)
+        mlflow.log_metric(
+            "workflow_efficiency", len(synthesis_text) / total_workflow_time
+        )
+
+        print(f"   📊 Total workflow time: {total_workflow_time:.2f}s")
         print("🎉 Complex AI workflow completed!")
-        print("💡 Check MLFlow UI trace timeline to see the detailed execution flow")
+        print("💡 Check MLFlow UI Traces tab to see the detailed execution timeline")
+
+    print()
+
+
+def advanced_tracing_example():
+    """Advanced AI workflow with complex timeline patterns showing sequential and parallel processing."""
+    print("🚀 Advanced Timeline Tracing")
+    
+    # Enable MLflow tracing
+    mlflow.tracing.enable()
+    
+    # Set experiment
+    mlflow.set_experiment("advanced-timeline-demo")
+    
+    print("🔄 Creating advanced MLflow traces with complex timeline...")
+    
+    # Initialize clients
+    config = load_config()
+    chat_client = ChatClient()
+    
+    @mlflow.trace(name="complex_ai_research_workflow")
+    def complex_research_workflow():
+        """Complex AI research workflow with sequential and parallel patterns."""
+        
+        main_topic = "AI applications in modern healthcare systems"
+        
+        # Phase 1: Sequential Analysis
+        print("📋 Phase 1: Sequential Analysis")
+        
+        with mlflow.start_span(name="phase_1_topic_analysis") as phase1:
+            print("   🔍 Analyzing main topic...")
+            
+            analysis_prompt = f"Analyze this topic and identify 3 key research areas: {main_topic}"
+            response_obj = chat_client.simple_query(config.ollama.default_model, analysis_prompt)
+            topic_analysis = response_obj.choices[0].message.content
+            
+            phase1.set_inputs({"main_topic": main_topic})
+            phase1.set_outputs({"analysis_result": topic_analysis[:200] + "..."})
+            phase1.set_attributes({
+                "phase": "sequential_analysis",
+                "processing_time": time.time(),
+                "analysis_length": len(topic_analysis)
+            })
+            
+            print(f"   ✅ Topic analysis completed ({len(topic_analysis)} chars)")
+            time.sleep(0.5)  # Simulate processing delay
+        
+        # Phase 2: Parallel Research (Multiple simultaneous spans)
+        print("📋 Phase 2: Parallel Research")
+        
+        research_areas = [
+            "AI diagnostic imaging and radiology",
+            "Machine learning in drug discovery", 
+            "AI-powered patient monitoring systems"
+        ]
+        
+        def research_single_area(area, index):
+            """Research a single area with its own span."""
+            with mlflow.start_span(name=f"parallel_research_area_{index}") as area_span:
+                print(f"   🔬 Researching: {area}")
+                
+                research_prompt = f"Provide detailed research insights on: {area}"
+                response_obj = chat_client.simple_query(config.ollama.default_model, research_prompt)
+                research_result = response_obj.choices[0].message.content
+                
+                area_span.set_inputs({"research_area": area, "area_index": index})
+                area_span.set_outputs({"research_insights": research_result[:150] + "..."})
+                area_span.set_attributes({
+                    "phase": "parallel_research",
+                    "area_complexity": "high" if len(research_result) > 500 else "medium",
+                    "research_depth": len(research_result.split()),
+                    "thread_id": threading.current_thread().ident
+                })
+                
+                print(f"     ✅ Area {index} research completed")
+                return research_result
+        
+        # Execute parallel research
+        with mlflow.start_span(name="phase_2_parallel_coordinator") as phase2:
+            phase2.set_inputs({"research_areas": research_areas, "parallel_tasks": len(research_areas)})
+            
+            # Use ThreadPoolExecutor for true parallel execution
+            with ThreadPoolExecutor(max_workers=3) as executor:
+                futures = []
+                for i, area in enumerate(research_areas, 1):
+                    future = executor.submit(research_single_area, area, i)
+                    futures.append(future)
+                
+                # Collect results
+                research_results = []
+                for future in futures:
+                    result = future.result()
+                    research_results.append(result)
+            
+            phase2.set_outputs({"completed_research_count": len(research_results)})
+            phase2.set_attributes({
+                "phase": "parallel_coordination",
+                "total_research_length": sum(len(r) for r in research_results),
+                "parallel_efficiency": "high"
+            })
+            
+            print(f"   ✅ All parallel research completed ({len(research_results)} areas)")
+        
+        # Phase 3: Sequential Synthesis
+        print("📋 Phase 3: Sequential Synthesis") 
+        
+        with mlflow.start_span(name="phase_3_data_consolidation") as phase3a:
+            print("   📊 Consolidating research data...")
+            
+            # Consolidate all research
+            consolidated_data = "\n\n".join([
+                f"Research Area {i+1}: {result[:100]}..."
+                for i, result in enumerate(research_results)
+            ])
+            
+            phase3a.set_inputs({"research_results": len(research_results)})
+            phase3a.set_outputs({"consolidated_length": len(consolidated_data)})
+            phase3a.set_attributes({
+                "phase": "data_consolidation",
+                "consolidation_method": "sequential_aggregation",
+                "data_sources": len(research_results)
+            })
+            
+            time.sleep(0.3)  # Processing delay
+        
+        with mlflow.start_span(name="phase_4_final_synthesis") as phase3b:
+            print("   ✨ Generating final synthesis...")
+            
+            synthesis_prompt = f"Create a comprehensive synthesis report based on this research: {consolidated_data[:500]}..."
+            response_obj = chat_client.simple_query(config.ollama.default_model, synthesis_prompt)
+            final_synthesis = response_obj.choices[0].message.content
+            
+            phase3b.set_inputs({"consolidated_data_length": len(consolidated_data)})
+            phase3b.set_outputs({"final_report": final_synthesis[:200] + "..."})
+            phase3b.set_attributes({
+                "phase": "final_synthesis",
+                "synthesis_complexity": "comprehensive",
+                "final_word_count": len(final_synthesis.split()),
+                "quality_indicators": ["comprehensive", "well_structured", "research_based"]
+            })
+            
+            print(f"   ✅ Final synthesis completed ({len(final_synthesis)} chars)")
+        
+        # Phase 4: Quality Validation (Sequential but with sub-steps)
+        print("📋 Phase 4: Quality Validation")
+        
+        with mlflow.start_span(name="phase_5_quality_validation") as phase4:
+            
+            # Sub-step: Content validation
+            with mlflow.start_span(name="content_validation") as substep1:
+                content_score = 0.85 if len(final_synthesis) > 1000 else 0.7
+                substep1.set_attributes({"validation_type": "content", "score": content_score})
+                time.sleep(0.2)
+            
+            # Sub-step: Structure validation  
+            with mlflow.start_span(name="structure_validation") as substep2:
+                structure_score = 0.9 if "healthcare" in final_synthesis.lower() else 0.6
+                substep2.set_attributes({"validation_type": "structure", "score": structure_score})
+                time.sleep(0.2)
+            
+            # Sub-step: Completeness validation
+            with mlflow.start_span(name="completeness_validation") as substep3:
+                completeness_score = 0.8
+                substep3.set_attributes({"validation_type": "completeness", "score": completeness_score})
+                time.sleep(0.2)
+            
+            overall_quality = (content_score + structure_score + completeness_score) / 3
+            
+            phase4.set_outputs({"overall_quality_score": overall_quality})
+            phase4.set_attributes({
+                "phase": "quality_validation",
+                "validation_steps": 3,
+                "quality_threshold": 0.75,
+                "validation_passed": overall_quality > 0.75
+            })
+            
+            print(f"   ✅ Quality validation completed (Score: {overall_quality:.2f})")
+        
+        return {
+            "topic": main_topic,
+            "analysis": topic_analysis,
+            "research_areas": len(research_areas),
+            "research_results": research_results,
+            "final_synthesis": final_synthesis,
+            "quality_score": overall_quality,
+            "workflow_phases": 4
+        }
+    
+    # Execute the complex workflow
+    result = complex_research_workflow()
+    
+    print("\n✅ Advanced workflow trace created successfully!")
+    print(f"📄 Main Topic: {result['topic']}")
+    print(f"🔬 Research Areas Processed: {result['research_areas']}")
+    print(f"📊 Final Quality Score: {result['quality_score']:.2f}")
+    print(f"📝 Final Report Length: {len(result['final_synthesis'])} characters")
+    print(f"⚡ Workflow Phases: {result['workflow_phases']}")
+    print("💡 Check MLflow UI Traces tab to see the complex timeline!")
+    print("🔍 Look for experiment: 'advanced-timeline-demo'")
+    print("📈 You should see sequential phases with embedded parallel processing")
     print()
 
 
@@ -286,6 +523,7 @@ def advanced_examples():
     parameter_tuning_example()
     observability_metrics_example()
     timeline_tracing_example()
+    advanced_tracing_example()
 
 
 def run_all_examples():
